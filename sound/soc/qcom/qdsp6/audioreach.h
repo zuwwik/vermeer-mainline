@@ -22,6 +22,8 @@ struct q6apm_graph;
 #define MODULE_ID_PLACEHOLDER_DECODER	0x07001009
 #define MODULE_ID_I2S_SINK		0x0700100A
 #define MODULE_ID_I2S_SOURCE		0x0700100B
+#define MODULE_ID_TDM_SINK		0x0700100E
+#define MODULE_ID_TDM_SOURCE		0x0700100F
 #define MODULE_ID_SAL			0x07001010
 #define MODULE_ID_MFC			0x07001015
 #define MODULE_ID_DATA_LOGGING		0x0700101A
@@ -546,6 +548,37 @@ struct param_id_i2s_intf_cfg {
 #define PORT_ID_I2S_OUPUT		1
 #define I2S_STACK_SIZE			2048
 
+/* Legacy LPAIF TDM API (pcm_tdm_api.h), distinct from the QAIF Audio IF API. */
+#define PARAM_ID_TDM_INTF_CFG		0x0800101B
+struct param_id_tdm_intf_cfg {
+	u32 lpaif_type;
+	u32 intf_idx;
+	u16 sync_src;
+	u16 ctrl_data_out_enable;
+	u32 slot_mask;
+	u16 nslots_per_frame;
+	u16 slot_width;
+	u16 sync_mode;
+	u16 ctrl_invert_sync_pulse;
+	u16 ctrl_sync_data_delay;
+	u16 reserved;
+} __packed;
+
+#define PARAM_ID_TDM_LANE_CFG		0x0800106A
+struct param_id_tdm_lane_cfg {
+	u16 lane_mask;
+	u16 reserved;
+} __packed;
+
+#define PARAM_ID_HW_INTF_CLK_CFG		0x0800113C
+#define AR_HW_INTF_CLK_INVERT_COUPLE_NO	4
+struct param_id_hw_intf_clk_cfg {
+	u32 clock_id;
+	u32 clock_freq;
+	u32 clock_attri;
+	u32 clock_root;
+} __packed;
+
 #define PARAM_ID_AUDIO_IF_INTF_CFG	0x08001B11
 
 /*
@@ -1019,7 +1052,8 @@ void *audioreach_alloc_pkt(int payload_size, uint32_t opcode,
 			   uint32_t token, uint32_t src_port,
 			   uint32_t dest_port);
 void *audioreach_alloc_graph_pkt(struct q6apm *apm,
-				 const struct audioreach_graph_info *info);
+				 const struct audioreach_graph_info *info,
+				 const struct apm_module_conn_obj *connection);
 /* Topology specific */
 int audioreach_tplg_init(struct snd_soc_component *component);
 

@@ -18,6 +18,8 @@
 #include "audioreach.h"
 #include "q6apm.h"
 #include "q6prm.h"
+#include "q6apm-voice.h"
+#include "q6afe.h"
 
 #define AUDIOREACH_BE_PCM_BASE	16
 
@@ -30,6 +32,7 @@ struct q6apm_dai_priv_data {
 struct q6apm_lpass_dai_data {
 	struct q6apm_graph *graph[APM_PORT_MAX];
 	bool is_port_started[APM_PORT_MAX];
+	bool voice_claimed[APM_PORT_MAX];
 	struct audioreach_module_config module_config[APM_PORT_MAX];
 	struct q6apm_dai_priv_data priv[APM_PORT_MAX];
 };
@@ -198,6 +201,10 @@ static void q6apm_lpass_dai_shutdown(struct snd_pcm_substream *substream, struct
 		q6apm_graph_close(dai_data->graph[dai->id]);
 		dai_data->graph[dai->id] = NULL;
 	}
+	if (dai_data->voice_claimed[dai->id]) {
+		q6apm_voice_release(dai->dev);
+		dai_data->voice_claimed[dai->id] = false;
+	}
 }
 
 static int q6apm_lpass_dai_trigger(struct snd_pcm_substream *substream, int cmd,
@@ -216,6 +223,15 @@ static int q6apm_lpass_dai_trigger(struct snd_pcm_substream *substream, int cmd,
 				dev_err(dai->dev, "Failed to start APM port %d\n", dai->id);
 			else
 				dai_data->is_port_started[dai->id] = true;
+		}
+		break;
+	case SNDRV_PCM_TRIGGER_STOP:
+	case SNDRV_PCM_TRIGGER_SUSPEND:
+	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
+		if (dai_data->voice_claimed[dai->id] && dai_data->is_port_started[dai->id]) {
+			ret = q6apm_graph_stop(dai_data->graph[dai->id]);
+			if (!ret)
+				dai_data->is_port_started[dai->id] = false;
 		}
 		break;
 	default:
@@ -265,6 +281,15 @@ static int q6apm_lpass_dai_prepare(struct snd_pcm_substream *substream, struct s
 		dev_err(dai->dev, "Failed to prepare Graph %d\n", rc);
 		goto err;
 	}
+	/* Hostless speech has no AP data to prime a PCM START. PREPARE owns
+	 * the running route until hw_free, as for other modem voice PCMs.
+	 */
+	if (dai_data->voice_claimed[dai->id]) {
+		rc = q6apm_graph_start(dai_data->graph[dai->id]);
+		if (rc)
+			goto err;
+		dai_data->is_port_started[dai->id] = true;
+	}
 	return 0;
 err:
 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
@@ -274,16 +299,39 @@ err:
 	return rc;
 }
 
+static int q6apm_lpass_dai_hw_free(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
+{
+	struct q6apm_lpass_dai_data *data = dev_get_drvdata(dai->dev);
+	int ret;
+
+	if (!data->voice_claimed[dai->id] || !data->is_port_started[dai->id])
+		return 0;
+	ret = q6apm_graph_stop(data->graph[dai->id]);
+	if (!ret)
+		data->is_port_started[dai->id] = false;
+	return ret;
+}
+
 static int q6apm_lpass_dai_startup(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
 {
 	struct q6apm_lpass_dai_data *dai_data = dev_get_drvdata(dai->dev);
 	struct q6apm_graph *graph;
 	int graph_id = dai->id;
+	int ret;
+
+	ret = q6apm_voice_check_backend(substream, dai);
+	if (ret < 0)
+		return ret;
+	dai_data->voice_claimed[dai->id] = ret > 0;
 
 	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE) {
 		graph = q6apm_graph_open(dai->dev, NULL, dai->dev, graph_id, substream->stream);
 		if (IS_ERR(graph)) {
 			dev_err(dai->dev, "Failed to open graph (%d)\n", graph_id);
+			if (dai_data->voice_claimed[dai->id]) {
+				q6apm_voice_release(dai->dev);
+				dai_data->voice_claimed[dai->id] = false;
+			}
 			return PTR_ERR(graph);
 		}
 		dai_data->graph[graph_id] = graph;
@@ -407,6 +455,7 @@ static int q6tdm_set_tdm_slot(struct snd_soc_dai *dai,
 }
 
 static const struct snd_soc_dai_ops q6dma_ops = {
+	.hw_free	= q6apm_lpass_dai_hw_free,
 	.prepare	= q6apm_lpass_dai_prepare,
 	.startup	= q6apm_lpass_dai_startup,
 	.shutdown	= q6apm_lpass_dai_shutdown,
@@ -436,6 +485,7 @@ static const struct snd_soc_dai_ops q6hdmi_ops = {
 };
 
 static const struct snd_soc_dai_ops q6tdm_ops = {
+	.hw_free	= q6apm_lpass_dai_hw_free,
 	.prepare	= q6apm_lpass_dai_prepare,
 	.startup	= q6apm_lpass_dai_startup,
 	.shutdown	= q6i2s_lpass_dai_shutdown,

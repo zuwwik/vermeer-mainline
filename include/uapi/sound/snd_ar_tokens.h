@@ -186,6 +186,8 @@ enum ar_event_types {
  *						AR_AUDIO_IF_FRAME_SYNC_MODE_SHORT = 0,
  *						AR_AUDIO_IF_FRAME_SYNC_MODE_ONE_SLOT = 1,
  *						AR_AUDIO_IF_FRAME_SYNC_MODE_LONG = 2
+ *						Legacy TDM_SINK/SOURCE use a different enum:
+ *						short bit = 0, long = 1, short slot = 2.
  *
  * %AR_TKN_U16_MODULE_CTRL_INVERT_SYNC_PULSE:	Invert frame sync pulse polarity
  *						AR_AUDIO_IF_SYNC_NORMAL = 0,
