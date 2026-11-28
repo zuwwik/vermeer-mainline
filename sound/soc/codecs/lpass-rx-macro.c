@@ -3852,6 +3852,7 @@ static int rx_macro_probe(struct platform_device *pdev)
 	if (!reg_config)
 		return -ENOMEM;
 
+	regcache_sort_defaults(reg_defaults, def_count);
 	reg_config->reg_defaults = reg_defaults;
 	reg_config->num_reg_defaults = def_count;
 
