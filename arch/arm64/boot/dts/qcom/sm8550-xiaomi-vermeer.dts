@@ -10,7 +10,6 @@
 #include <dt-bindings/sound/qcom,q6dsp-lpass-ports.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
 #include "sm8550.dtsi"
-#include "pm8010.dtsi"
 #include "pm8550.dtsi"
 #include "pm8550b.dtsi"
 #define PMK8550VE_SID 5
@@ -51,6 +50,18 @@
 
 	aliases {
 		serial0 = &uart7;
+	};
+
+	fingerprint {
+		compatible = "xiaomi,vermeer-fingerprint";
+		pinctrl-names = "default";
+		pinctrl-0 = <&fingerprint_default>;
+		vdd-supply = <&vreg_l9b_2p9>;
+		reset-gpios = <&tlmm 41 GPIO_ACTIVE_LOW>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <40 IRQ_TYPE_EDGE_RISING>;
+		firmware-name = "gfvermeer";
+		wakeup-source;
 	};
 
 	top_speaker_mux: audio-mux {
@@ -504,16 +515,6 @@
 			pmsg-size = <0x200000>;
 		};
 
-		xbl_dt_log_mem: xbl_dt_log@81a00000 {
-			reg = <0x0 0x81a00000 0x0 0x40000>;
-			no-map;
-		};
-
-		aop_image_mem: aop_image_region@81c00000 {
-			reg = <0x0 0x81c00000 0x0 0x60000>;
-			no-map;
-		};
-
 		xbl_ramdump_mem: xbl_ramdump_region@81200000 {
 			reg = <0x0 0x81200000 0x0 0x280000>;
 			no-map;
@@ -521,6 +522,11 @@
 
 		adspslpi_mem: adspslpi_region@9ea00000 {
 			reg = <0x0 0x9ea00000 0x0 0x4680000>;
+			no-map;
+		};
+
+		llcc-lpi-region@ff800000 {
+			reg = <0x0 0xff800000 0x0 0x600000>;
 			no-map;
 		};
 
@@ -615,8 +621,8 @@
 
 		vreg_l9b_2p9: ldo9 {
 			regulator-name = "vreg_l9b_2p9";
-			regulator-min-microvolt = <2960000>;
-			regulator-max-microvolt = <3300000>;
+			regulator-min-microvolt = <3304000>;
+			regulator-max-microvolt = <3304000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 			regulator-boot-on;
 			regulator-always-on;
@@ -855,125 +861,6 @@
 		};
 	};
 
-	regulators-6 {
-		compatible = "qcom,pm8010-rpmh-regulators";
-		qcom,pmic-id = "m";
-
-		vdd-l1-l2-supply = <&vreg_s4g_1p3>;
-		vdd-l3-l4-supply = <&vreg_bob2>;
-		vdd-l5-supply = <&vreg_s6g_1p8>;
-		vdd-l6-supply = <&vreg_s6g_1p8>;
-		vdd-l7-supply = <&vreg_bob1>;
-
-		vreg_l1m_1p056: ldo1 {
-			regulator-name = "vreg_l1m_1p056";
-			regulator-min-microvolt = <1056000>;
-			regulator-max-microvolt = <1056000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-		};
-
-		vreg_l2m_1p056: ldo2 {
-			regulator-name = "vreg_l2m_1p056";
-			regulator-min-microvolt = <1056000>;
-			regulator-max-microvolt = <1056000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-		};
-
-		vreg_l3m_2p8: ldo3 {
-			regulator-name = "vreg_l3m_2p8";
-			regulator-min-microvolt = <2800000>;
-			regulator-max-microvolt = <2800000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-		};
-
-		vreg_l4m_2p8: ldo4 {
-			regulator-name = "vreg_l4m_2p8";
-			regulator-min-microvolt = <2800000>;
-			regulator-max-microvolt = <2800000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-		};
-
-		vreg_l5m_1p8: ldo5 {
-			regulator-name = "vreg_l5m_1p8";
-			regulator-min-microvolt = <1800000>;
-			regulator-max-microvolt = <1800000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-		};
-
-		vreg_l6m_1p8: ldo6 {
-			regulator-name = "vreg_l6m_1p8";
-			regulator-min-microvolt = <1800000>;
-			regulator-max-microvolt = <1800000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-		};
-
-		vreg_l7m_2p9: ldo7 {
-			regulator-name = "vreg_l7m_2p9";
-			regulator-min-microvolt = <2800000>;
-			regulator-max-microvolt = <2904000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-		};
-	};
-
-	regulators-7 {
-		compatible = "qcom,pm8010-rpmh-regulators";
-		qcom,pmic-id = "n";
-
-		vdd-l1-l2-supply = <&vreg_s4g_1p3>;
-		vdd-l3-l4-supply = <&vreg_bob2>;
-		vdd-l5-supply = <&vreg_s6g_1p8>;
-		vdd-l6-supply = <&vreg_bob1>;
-		vdd-l7-supply = <&vreg_bob1>;
-
-		vreg_l1n_1p1: ldo1 {
-			regulator-name = "vreg_l1n_1p1";
-			regulator-min-microvolt = <1104000>;
-			regulator-max-microvolt = <1104000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-		};
-
-		vreg_l2n_1p1: ldo2 {
-			regulator-name = "vreg_l2n_1p1";
-			regulator-min-microvolt = <1104000>;
-			regulator-max-microvolt = <1104000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-		};
-
-		vreg_l3n_2p8: ldo3 {
-			regulator-name = "vreg_l3n_2p8";
-			regulator-min-microvolt = <2800000>;
-			regulator-max-microvolt = <2800000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-		};
-
-		vreg_l4n_2p8: ldo4 {
-			regulator-name = "vreg_l4n_2p8";
-			regulator-min-microvolt = <2800000>;
-			regulator-max-microvolt = <2800000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-		};
-
-		vreg_l5n_1p8: ldo5 {
-			regulator-name = "vreg_l5n_1p8";
-			regulator-min-microvolt = <1800000>;
-			regulator-max-microvolt = <1800000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-		};
-
-		vreg_l6n_3p3: ldo6 {
-			regulator-name = "vreg_l6n_3p3";
-			regulator-min-microvolt = <3304000>;
-			regulator-max-microvolt = <3304000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-		};
-
-		vreg_l7n_2p96: ldo7 {
-			regulator-name = "vreg_l7n_2p96";
-			regulator-min-microvolt = <2960000>;
-			regulator-max-microvolt = <2960000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-		};
-	};
 };
 
 &camss {
@@ -1221,6 +1108,24 @@
 };
 
 &tlmm {
+	fingerprint_default: fingerprint-default-state {
+		interrupt-pins {
+			pins = "gpio40";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+			input-enable;
+		};
+
+		reset-pins {
+			pins = "gpio41";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+			output-low;
+		};
+	};
+
 	cam_pmic_reset_default: cam-pmic-reset-default-state {
 		pins = "gpio126";
 		function = "gpio";
@@ -1432,7 +1337,6 @@
 	vdds-supply = <&vreg_l1e_0p88>;
 	status = "okay";
 };
-
 
 &pcie0 {
 	wake-gpios = <&tlmm 96 GPIO_ACTIVE_HIGH>;
@@ -1838,7 +1742,6 @@
 &xo_board {
 	clock-frequency = <76800000>;
 };
-
 
 &dispcc {
 	status = "okay";
