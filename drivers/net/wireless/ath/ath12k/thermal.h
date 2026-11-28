@@ -14,6 +14,8 @@
 #define ATH12K_THERMAL_DEFAULT_DUTY_CYCLE 100
 #define ATH12K_THERMAL_THROTTLE_MAX 100
 
+struct ath12k_hw;
+
 enum ath12k_thermal_cfg_idx {
 	/* Internal Power Amplifier Device */
 	ATH12K_TT_CFG_IDX_IPA,
@@ -36,6 +38,8 @@ struct ath12k_thermal {
 };
 
 #if IS_REACHABLE(CONFIG_THERMAL)
+int ath12k_thermal_hwmon_register(struct ath12k_hw *ah);
+void ath12k_thermal_hwmon_unregister(struct ath12k_hw *ah);
 int ath12k_thermal_register(struct ath12k_base *ab);
 void ath12k_thermal_unregister(struct ath12k_base *ab);
 void ath12k_thermal_event_temperature(struct ath12k *ar, int temperature);
@@ -43,6 +47,15 @@ int ath12k_thermal_throttling_config_default(struct ath12k *ar);
 void ath12k_thermal_init_configs(struct ath12k *ar);
 int ath12k_thermal_set_throttling(struct ath12k *ar, u32 throttle_state);
 #else
+static inline int ath12k_thermal_hwmon_register(struct ath12k_hw *ah)
+{
+	return 0;
+}
+
+static inline void ath12k_thermal_hwmon_unregister(struct ath12k_hw *ah)
+{
+}
+
 static inline int ath12k_thermal_register(struct ath12k_base *ab)
 {
 	return 0;

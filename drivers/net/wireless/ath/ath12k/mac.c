@@ -14748,6 +14748,8 @@ static void ath12k_mac_hw_unregister(struct ath12k_hw *ah)
 	struct ath12k *ar;
 	int i;
 
+	ath12k_thermal_hwmon_unregister(ah);
+
 	for_each_ar(ah, ar, i) {
 		cancel_work_sync(&ar->regd_channel_update_work);
 		cancel_work_sync(&ar->regd_update_work);
@@ -15088,6 +15090,10 @@ static int ath12k_mac_hw_register(struct ath12k_hw *ah)
 		ath12k_fw_stats_init(ar);
 		ath12k_debugfs_register(ar);
 	}
+
+	ret = ath12k_thermal_hwmon_register(ah);
+	if (ret)
+		goto err_unregister_hw;
 
 	return 0;
 
