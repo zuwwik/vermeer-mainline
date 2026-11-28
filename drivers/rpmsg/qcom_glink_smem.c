@@ -82,8 +82,8 @@ static size_t glink_smem_rx_avail(struct qcom_glink_pipe *np)
 		pipe->native.length = len;
 	}
 
-	head = le32_to_cpu(*pipe->head);
-	tail = le32_to_cpu(*pipe->tail);
+	head = le32_to_cpu(READ_ONCE(*pipe->head));
+	tail = le32_to_cpu(READ_ONCE(*pipe->tail));
 
 	if (head < tail)
 		return pipe->native.length - tail + head;
@@ -98,7 +98,7 @@ static void glink_smem_rx_peek(struct qcom_glink_pipe *np,
 	size_t len;
 	u32 tail;
 
-	tail = le32_to_cpu(*pipe->tail);
+	tail = le32_to_cpu(READ_ONCE(*pipe->tail));
 	tail += offset;
 	if (tail >= pipe->native.length)
 		tail -= pipe->native.length;
@@ -124,13 +124,15 @@ static void glink_smem_rx_advance(struct qcom_glink_pipe *np,
 	struct glink_smem_pipe *pipe = to_smem_pipe(np);
 	u32 tail;
 
-	tail = le32_to_cpu(*pipe->tail);
+	tail = le32_to_cpu(READ_ONCE(*pipe->tail));
 
 	tail += count;
 	if (tail >= pipe->native.length)
 		tail -= pipe->native.length;
 
-	*pipe->tail = cpu_to_le32(tail);
+	/* Finish reading the payload before the remote may reuse its FIFO space. */
+	mb();
+	WRITE_ONCE(*pipe->tail, cpu_to_le32(tail));
 }
 
 static size_t glink_smem_tx_avail(struct qcom_glink_pipe *np)
@@ -140,8 +142,8 @@ static size_t glink_smem_tx_avail(struct qcom_glink_pipe *np)
 	u32 tail;
 	u32 avail;
 
-	head = le32_to_cpu(*pipe->head);
-	tail = le32_to_cpu(*pipe->tail);
+	head = le32_to_cpu(READ_ONCE(*pipe->head));
+	tail = le32_to_cpu(READ_ONCE(*pipe->tail));
 
 	if (tail <= head)
 		avail = pipe->native.length - head + tail;
@@ -183,7 +185,7 @@ static void glink_smem_tx_write(struct qcom_glink_pipe *glink_pipe,
 	struct glink_smem_pipe *pipe = to_smem_pipe(glink_pipe);
 	unsigned int head;
 
-	head = le32_to_cpu(*pipe->head);
+	head = le32_to_cpu(READ_ONCE(*pipe->head));
 
 	head = glink_smem_tx_write_one(pipe, head, hdr, hlen);
 	head = glink_smem_tx_write_one(pipe, head, data, dlen);
@@ -196,7 +198,7 @@ static void glink_smem_tx_write(struct qcom_glink_pipe *glink_pipe,
 	/* Ensure ordering of fifo and head update */
 	wmb();
 
-	*pipe->head = cpu_to_le32(head);
+	WRITE_ONCE(*pipe->head, cpu_to_le32(head));
 }
 
 static void glink_smem_tx_kick(struct qcom_glink_pipe *glink_pipe)
