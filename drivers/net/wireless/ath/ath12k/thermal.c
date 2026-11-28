@@ -156,15 +156,15 @@ static ssize_t ath12k_thermal_temp_show(struct device *dev,
 	if (ar->ah->state != ATH12K_HW_STATE_ON)
 		return -ENETDOWN;
 
+	if (test_bit(ATH12K_FLAG_CRASH_FLUSH, &ar->ab->dev_flags))
+		return -ESHUTDOWN;
+
 	reinit_completion(&ar->thermal.wmi_sync);
 	ret = ath12k_wmi_send_pdev_temperature_cmd(ar);
 	if (ret) {
 		ath12k_warn(ar->ab, "failed to read temperature %d\n", ret);
 		return ret;
 	}
-
-	if (test_bit(ATH12K_FLAG_CRASH_FLUSH, &ar->ab->dev_flags))
-		return -ESHUTDOWN;
 
 	time_left = wait_for_completion_timeout(&ar->thermal.wmi_sync,
 						ATH12K_THERMAL_SYNC_TIMEOUT_HZ);
@@ -196,6 +196,48 @@ static struct attribute *ath12k_hwmon_attrs[] = {
 	NULL,
 };
 ATTRIBUTE_GROUPS(ath12k_hwmon);
+
+int ath12k_thermal_hwmon_register(struct ath12k_hw *ah)
+{
+	struct ath12k *ar;
+	int i, ret;
+
+	if (!IS_REACHABLE(CONFIG_HWMON))
+		return 0;
+
+	for_each_ar(ah, ar, i) {
+		ar->thermal.hwmon_dev =
+			hwmon_device_register_with_groups(&ah->hw->wiphy->dev,
+							  "ath12k_hwmon", ar,
+							  ath12k_hwmon_groups);
+		if (IS_ERR(ar->thermal.hwmon_dev)) {
+			ret = PTR_ERR(ar->thermal.hwmon_dev);
+			ar->thermal.hwmon_dev = NULL;
+			ath12k_err(ar->ab, "failed to register hwmon device: %d\n",
+				   ret);
+			ath12k_thermal_hwmon_unregister(ah);
+			return ret;
+		}
+	}
+
+	return 0;
+}
+
+void ath12k_thermal_hwmon_unregister(struct ath12k_hw *ah)
+{
+	struct ath12k *ar;
+	int i;
+
+	if (!IS_REACHABLE(CONFIG_HWMON))
+		return;
+
+	for_each_ar(ah, ar, i) {
+		if (ar->thermal.hwmon_dev) {
+			hwmon_device_unregister(ar->thermal.hwmon_dev);
+			ar->thermal.hwmon_dev = NULL;
+		}
+	}
+}
 
 static int ath12k_thermal_setup_radio(struct ath12k_base *ab, int i)
 {
@@ -229,22 +271,8 @@ static int ath12k_thermal_setup_radio(struct ath12k_base *ab, int i)
 		goto unregister_cdev;
 	}
 
-	ar->thermal.hwmon_dev =
-		hwmon_device_register_with_groups(&ar->ah->hw->wiphy->dev,
-						  "ath12k_hwmon", ar,
-						  ath12k_hwmon_groups);
-	if (IS_ERR(ar->thermal.hwmon_dev)) {
-		ret = PTR_ERR(ar->thermal.hwmon_dev);
-		ar->thermal.hwmon_dev = NULL;
-		ath12k_err(ar->ab, "failed to register hwmon device: %d\n",
-			   ret);
-		goto remove_sysfs;
-	}
-
 	return 0;
 
-remove_sysfs:
-	sysfs_remove_link(&ar->ah->hw->wiphy->dev.kobj, pdev_name);
 unregister_cdev:
 	thermal_cooling_device_unregister(ar->thermal.cdev);
 	ar->thermal.cdev = NULL;
@@ -259,9 +287,6 @@ static void ath12k_thermal_cleanup_radio(struct ath12k_base *ab, int i)
 	ar = ab->pdevs[i].ar;
 	if (!ar)
 		return;
-
-	hwmon_device_unregister(ar->thermal.hwmon_dev);
-	ar->thermal.hwmon_dev = NULL;
 
 	scnprintf(pdev_name, sizeof(pdev_name), "cooling_device%u",
 		  ar->hw_link_id);
