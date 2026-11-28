@@ -10,7 +10,10 @@
 #include <linux/platform_device.h>
 #include <linux/interconnect.h>
 #include <linux/interrupt.h>
+#include <linux/io.h>
 #include <linux/module.h>
+#include <linux/of.h>
+#include <linux/slab.h>
 #include <linux/soc/qcom/qcom_aoss.h>
 #include <linux/soc/qcom/smem.h>
 #include <linux/soc/qcom/smem_state.h>
@@ -123,6 +126,51 @@ int qcom_q6v5_unprepare(struct qcom_q6v5 *q6v5)
 }
 EXPORT_SYMBOL_GPL(qcom_q6v5_unprepare);
 
+static void q6v5_log_adsp_error(struct qcom_q6v5 *q6v5)
+{
+	static const char * const sections[][2] = {
+		{ ":Registers:", ":Stack Trace:" },
+		{ ":Stack Trace:", ":TCB DUMP:" },
+		{ ":Gen Regs:", ":User Regs:" },
+	};
+	void *source;
+	char *report;
+	size_t size;
+	int i;
+
+	/* Vermeer's firmware publishes its error context in ADSP-private SMEM. */
+	if (!of_machine_is_compatible("xiaomi,vermeer") ||
+	    strcmp(q6v5->rproc->name, "adsp"))
+		return;
+
+	source = qcom_smem_get(2, 611, &size);
+	if (IS_ERR(source) || !size || size > SZ_4K)
+		return;
+
+	report = kmalloc(size + 1, GFP_NOWAIT | __GFP_NOWARN);
+	if (!report)
+		return;
+	memcpy_fromio(report, (void __iomem *)source, size);
+	report[size] = '\0';
+	if (strncmp(report, "err_smem_ver.", strlen("err_smem_ver.")))
+		goto out;
+
+	for (i = 0; i < ARRAY_SIZE(sections); i++) {
+		char *start = strstr(report, sections[i][0]);
+		char *end;
+
+		if (!start)
+			continue;
+		start++;
+		end = strstr(start, sections[i][1]);
+		if (end)
+			dev_err(q6v5->dev, "ADSP SMEM611 %.*s\n",
+				(int)min_t(size_t, end - start, 800), start);
+	}
+out:
+	kfree(report);
+}
+
 static irqreturn_t q6v5_wdog_interrupt(int irq, void *data)
 {
 	struct qcom_q6v5 *q6v5 = data;
@@ -142,6 +190,7 @@ static irqreturn_t q6v5_wdog_interrupt(int irq, void *data)
 		dev_err(q6v5->dev, "watchdog without message\n");
 
 	q6v5->running = false;
+	q6v5_log_adsp_error(q6v5);
 	rproc_report_crash(q6v5->rproc, RPROC_WATCHDOG);
 
 	return IRQ_HANDLED;
@@ -163,6 +212,7 @@ static irqreturn_t q6v5_fatal_interrupt(int irq, void *data)
 		dev_err(q6v5->dev, "fatal error without message\n");
 
 	q6v5->running = false;
+	q6v5_log_adsp_error(q6v5);
 	rproc_report_crash(q6v5->rproc, RPROC_FATAL_ERROR);
 
 	return IRQ_HANDLED;
@@ -229,12 +279,13 @@ static irqreturn_t q6v5_stop_interrupt(int irq, void *data)
  */
 int qcom_q6v5_request_stop(struct qcom_q6v5 *q6v5, struct qcom_sysmon *sysmon)
 {
+	bool was_running = q6v5->running;
 	int ret;
 
 	q6v5->running = false;
 
-	/* Don't perform SMP2P dance if remote isn't running */
-	if (q6v5->rproc->state != RPROC_RUNNING || qcom_sysmon_shutdown_acked(sysmon))
+	/* A watchdog/fatal IRQ clears running; logical crashes still need a stop. */
+	if (!was_running || qcom_sysmon_shutdown_acked(sysmon))
 		return 0;
 
 	qcom_smem_state_update_bits(q6v5->state,
