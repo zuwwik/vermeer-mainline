@@ -83,6 +83,8 @@ void gpr_free_port(gpr_port_t *port)
 	idr_remove(&gpr->svcs_idr, port->id);
 	spin_unlock_irqrestore(&gpr->svcs_lock, flags);
 
+	/* A receive worker may already have looked up this port. */
+	flush_workqueue(gpr->rxwq);
 	kfree(port);
 }
 EXPORT_SYMBOL_GPL(gpr_free_port);
@@ -263,6 +265,7 @@ static int gpr_do_rx_callback(struct packet_router *gpr, struct apr_rx_buf *abuf
 {
 	uint16_t hdr_size, ver;
 	struct pkt_router_svc *svc = NULL;
+	gpr_port_cb callback;
 	struct gpr_resp_pkt resp;
 	struct gpr_hdr *hdr;
 	unsigned long flags;
@@ -306,8 +309,9 @@ static int gpr_do_rx_callback(struct packet_router *gpr, struct apr_rx_buf *abuf
 		return -EINVAL;
 	}
 
-	if (svc->callback)
-		svc->callback(&resp, svc->priv, 0);
+	callback = READ_ONCE(svc->callback);
+	if (callback)
+		callback(&resp, svc->priv, 0);
 
 	return 0;
 }
@@ -365,13 +369,27 @@ static int apr_device_probe(struct device *dev)
 {
 	struct apr_device *adev = to_apr_device(dev);
 	struct apr_driver *adrv = to_apr_driver(dev->driver);
+	struct packet_router *apr = dev_get_drvdata(dev->parent);
 	int ret;
 
+	/* GPR clients can wait for command replies while probing children. */
+	if (apr->type == PR_TYPE_GPR)
+		WRITE_ONCE(adev->svc.callback, adrv->gpr_callback);
+
 	ret = adrv->probe(adev);
-	if (!ret)
+	if (ret) {
+		if (apr->type == PR_TYPE_GPR) {
+			WRITE_ONCE(adev->svc.callback, NULL);
+			/* Finish any callback before probe's devres is released. */
+			flush_workqueue(apr->rxwq);
+		}
+		return ret;
+	}
+
+	if (apr->type != PR_TYPE_GPR)
 		adev->svc.callback = adrv->gpr_callback;
 
-	return ret;
+	return 0;
 }
 
 static void apr_device_remove(struct device *dev)
@@ -383,8 +401,11 @@ static void apr_device_remove(struct device *dev)
 	if (adrv->remove)
 		adrv->remove(adev);
 	spin_lock(&apr->svcs_lock);
+	WRITE_ONCE(adev->svc.callback, NULL);
 	idr_remove(&apr->svcs_idr, adev->svc.id);
 	spin_unlock(&apr->svcs_lock);
+	/* Drain callbacks which acquired the service before idr_remove(). */
+	flush_workqueue(apr->rxwq);
 }
 
 static int apr_uevent(const struct device *dev, struct kobj_uevent_env *env)
