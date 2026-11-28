@@ -29,6 +29,11 @@ struct sc8280xp_snd_data {
 	bool vermeer_tdm;
 };
 
+/* Allow installations without a modem to omit the voice frontend. */
+static bool vermeer_modem_voice = true;
+module_param_named(modem_voice, vermeer_modem_voice, bool, 0444);
+MODULE_PARM_DESC(modem_voice, "Enable Vermeer modem voice frontend");
+
 static int sc8280xp_snd_init(struct snd_soc_pcm_runtime *rtd)
 {
 	struct sc8280xp_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
@@ -375,9 +380,11 @@ static int sc8280xp_platform_probe(struct platform_device *pdev)
 		ret = sc8280xp_vermeer_link_codecs(card);
 		if (ret)
 			return ret;
-		ret = sc8280xp_vermeer_voice_link(card);
-		if (ret)
-			return ret;
+		if (vermeer_modem_voice) {
+			ret = sc8280xp_vermeer_voice_link(card);
+			if (ret)
+				return ret;
+		}
 	}
 	return devm_snd_soc_register_card(dev, card);
 }

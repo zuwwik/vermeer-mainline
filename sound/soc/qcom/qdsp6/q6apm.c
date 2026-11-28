@@ -27,6 +27,8 @@ struct apm_graph_mgmt_cmd {
 } __packed;
 
 #define APM_GRAPH_MGMT_PSIZE(p, n) ALIGN(struct_size(p, sub_graph_id_list, n), 8)
+#define Q6APM_SPF_POLL_MS		100
+#define Q6APM_SPF_READY_MS		5000
 
 static struct q6apm *g_apm;
 static DEFINE_MUTEX(g_apm_lock);
@@ -178,6 +180,47 @@ static bool q6apm_get_apm_state(struct q6apm *apm)
 		return false;
 
 	return apm->state;
+}
+
+static bool q6apm_spf_response_received(struct q6apm *apm)
+{
+	/* Pair with publication of state in apm_callback(). */
+	return smp_load_acquire(&apm->result.opcode) == APM_CMD_RSP_GET_SPF_STATE;
+}
+
+static bool q6apm_wait_spf_ready(struct q6apm *apm)
+{
+	unsigned long deadline = jiffies + msecs_to_jiffies(Q6APM_SPF_READY_MS);
+	bool ready;
+	long ret;
+
+	/* SPF can drop commands sent immediately after a DSP restart. */
+	do {
+		struct gpr_pkt *pkt __free(kfree) =
+			audioreach_alloc_apm_cmd_pkt(0, APM_CMD_GET_SPF_STATE, 0);
+
+		if (IS_ERR(pkt))
+			return false;
+
+		mutex_lock(&apm->lock);
+		WRITE_ONCE(apm->state, 0);
+		WRITE_ONCE(apm->result.opcode, 0);
+		ret = gpr_send_pkt(apm->gdev, pkt);
+		if (ret >= 0)
+			ret = wait_event_timeout(apm->wait,
+						 q6apm_spf_response_received(apm),
+						 msecs_to_jiffies(Q6APM_SPF_POLL_MS));
+		ready = ret > 0 && READ_ONCE(apm->state);
+		mutex_unlock(&apm->lock);
+
+		if (ready)
+			return true;
+		/* A dropped reply has already consumed the polling interval. */
+		if (ret)
+			msleep(Q6APM_SPF_POLL_MS);
+	} while (time_before(jiffies, deadline));
+
+	return false;
 }
 
 bool q6apm_is_adsp_ready(void)
@@ -915,8 +958,6 @@ static int apm_probe(gpr_device_t *gdev)
 	if (!apm)
 		return -ENOMEM;
 
-	dev_set_drvdata(dev, apm);
-
 	mutex_init(&apm->lock);
 	mutex_init(&apm->graph_lock);
 	apm->dev = dev;
@@ -930,8 +971,10 @@ static int apm_probe(gpr_device_t *gdev)
 	idr_init(&apm->containers_idr);
 
 	idr_init(&apm->modules_idr);
+	dev_set_drvdata(dev, apm);
 
-	q6apm_get_apm_state(apm);
+	if (!q6apm_wait_spf_ready(apm))
+		dev_warn(dev, "SPF not ready after %u ms\n", Q6APM_SPF_READY_MS);
 
 	ret = snd_soc_register_component(dev, &q6apm_audio_component, &q6apm_voice_dai, 1);
 	if (ret < 0) {
@@ -987,14 +1030,18 @@ static int apm_callback(const struct gpr_resp_pkt *data, void *priv, int op)
 	const struct gpr_hdr *hdr = &data->hdr;
 	int graph_id, is_pos_buf;
 
+	if (!apm)
+		return 0;
+
 	result = data->payload;
 
 	switch (hdr->opcode) {
 	case APM_CMD_RSP_GET_SPF_STATE:
-		apm->result.opcode = hdr->opcode;
 		apm->result.status = 0;
 		/* First word of result it state */
-		apm->state = result->opcode;
+		WRITE_ONCE(apm->state, result->opcode);
+		/* Publish state before a polling probe observes the response. */
+		smp_store_release(&apm->result.opcode, hdr->opcode);
 		wake_up(&apm->wait);
 		break;
 	case GPR_BASIC_RSP_RESULT:
