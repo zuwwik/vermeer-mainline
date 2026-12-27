@@ -30,6 +30,18 @@ The configuration reserves 256 MiB of CMA for fingerprint firmware and DMA
 allocations. The U-Boot control tree is separate from this kernel's DTB.
 The root partition belongs in the boot configuration, rather than the DTS.
 
+For Gentoo on internal UFS, load the DSP driver from the mounted root
+filesystem, where the complete ADSP and CDSP firmware is installed:
+
+```sh
+dracut --kver 7.4.0-vermeer --omit qcom-adsp \
+    --omit-drivers qcom_q6v5_pas initramfs.img
+```
+
+If the DSP driver is included in the initramfs, include the firmware files
+and their split segments. A probe before those files are available can
+leave audio, battery telemetry and sensors offline.
+
 ## Userspace
 
 Firmware and userspace must match the kernel interfaces. Fingerprint
