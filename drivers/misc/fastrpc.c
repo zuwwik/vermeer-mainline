@@ -3113,11 +3113,6 @@ static int fastrpc_rpmsg_callback(struct rpmsg_device *rpdev, void *data,
 	if (!cctx)
 		return -ENODEV;
 
-	/*
-	 * A PD exit notification from the DSP PD notification framework carries
-	 * this sentinel rather than a real context. Drop it: a real context is
-	 * (idr_index << 4) | pd and can never collide with this value.
-	 */
 	if (rsp->ctx == FASTRPC_DSP_PD_NOTIFY_CTX)
 		return 0;
 

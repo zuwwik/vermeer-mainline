@@ -520,11 +520,11 @@ static void pmic_glink_ucsi_remove(struct auxiliary_device *adev)
 	spin_lock_irqsave(&ucsi->state_lock, flags);
 	ucsi->quiescing = true;
 	spin_unlock_irqrestore(&ucsi->state_lock, flags);
-	disable_work_sync(&ucsi->notify_work);
 	if (ucsi->ucsi_registered) {
-		ucsi->ucsi_registered = false;
 		ucsi_unregister(ucsi->ucsi);
+		ucsi->ucsi_registered = false;
 	}
+	disable_work_sync(&ucsi->notify_work);
 }
 
 static const struct auxiliary_device_id pmic_glink_ucsi_id_table[] = {
