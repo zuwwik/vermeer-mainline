@@ -42,6 +42,11 @@ If the DSP driver is included in the initramfs, include the firmware files
 and their split segments. A probe before those files are available can
 leave audio, battery telemetry and sensors offline.
 
+For early Adreno A740 initialization, put `qcom/a740_sqe.fw`,
+`qcom/gmu_gen70200.bin` and `qcom/sm8550/a740_zap.mbn` together in the
+initramfs. The GMU can start before GPU initialization fails on a missing
+ZAP shader.
+
 ## Userspace
 
 Firmware and userspace must match the kernel interfaces. Fingerprint
