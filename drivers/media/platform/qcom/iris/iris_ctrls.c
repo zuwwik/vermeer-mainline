@@ -908,27 +908,6 @@ int iris_set_entropy_mode_gen2(struct iris_inst *inst, enum platform_inst_fw_cap
 				     &entropy_mode, sizeof(u32));
 }
 
-int iris_set_req_sync_frame(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id)
-{
-	const struct iris_hfi_session_ops *hfi_ops = inst->hfi_session_ops;
-	u32 hfi_id = inst->fw_caps[cap_id].hfi_id;
-	u32 hfi_val = 0;
-
-	if (!(inst->fw_caps[cap_id].flags & CAP_FLAG_CLIENT_SET))
-		return 0;
-
-	if (inst->fw_caps[PREPEND_SPSPPS_TO_IDR].value)
-		hfi_val = HFI_SYNC_FRAME_REQUEST_WITH_PREFIX_SEQ_HDR;
-	else
-		hfi_val = HFI_SYNC_FRAME_REQUEST_WITHOUT_SEQ_HDR;
-
-	return hfi_ops->session_set_property(inst, hfi_id,
-					     HFI_HOST_FLAGS_NONE,
-					     iris_get_port_info(inst, cap_id),
-					     HFI_PAYLOAD_U32_ENUM,
-					     &hfi_val, sizeof(u32));
-}
-
 int iris_set_deblock_gen2(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id)
 {
 	const struct iris_hfi_session_ops *hfi_ops = inst->hfi_session_ops;
