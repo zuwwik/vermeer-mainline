@@ -284,7 +284,9 @@ static int ovx8000_enum_size(struct v4l2_subdev *sd, struct v4l2_subdev_state *s
 	return 0;
 }
 
-static int ovx8000_set_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
+static int ovx8000_set_fmt(struct v4l2_subdev *sd,
+			  const struct v4l2_subdev_client_info *client,
+			  struct v4l2_subdev_state *state,
 			  struct v4l2_subdev_format *fmt)
 {
 	struct ovx8000 *sensor = to_ovx8000(sd);
@@ -312,6 +314,7 @@ static int ovx8000_set_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_state *sta
 }
 
 static int ovx8000_get_selection(struct v4l2_subdev *sd,
+				const struct v4l2_subdev_client_info *client,
 				struct v4l2_subdev_state *state,
 				struct v4l2_subdev_selection *sel)
 {
