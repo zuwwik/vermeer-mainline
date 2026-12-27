@@ -7,7 +7,6 @@ An optional source path permits testing the pre-fix driver as well.
 """
 from pathlib import Path
 import subprocess
-import re
 import sys
 import tempfile
 
@@ -50,7 +49,23 @@ struct device { unsigned int refs; };
 static void get_device(struct device *d) { d->refs++; }
 static void put_device(struct device *d) { assert(d->refs > 1); d->refs--; }
 struct fastrpc_soc_data { unsigned int sid_pos; };
-struct fastrpc_channel_ctx { const struct fastrpc_soc_data *soc_data; };
+struct fastrpc_channel_ctx {
+    const struct fastrpc_soc_data *soc_data;
+    unsigned int refs;
+};
+static void fastrpc_channel_ctx_get(struct fastrpc_channel_ctx *cctx) { cctx->refs++; }
+static void fastrpc_channel_ctx_put(struct fastrpc_channel_ctx *cctx)
+{
+    assert(cctx->refs);
+    if (!--cctx->refs)
+        free(cctx);
+}
+static unsigned int shutdown_checks;
+static void fastrpc_wait_for_shutdown(struct fastrpc_channel_ctx *cctx)
+{
+    assert(cctx->refs);
+    shutdown_checks++;
+}
 struct fastrpc_session_ctx { unsigned int sid; };
 struct fastrpc_user {
     struct fastrpc_channel_ctx *cctx;
@@ -74,17 +89,16 @@ static void dma_free_coherent(struct device *d, u64 size,
 }
 '''
     harness += block(source, "struct fastrpc_buf {", ";\n")
-    # The old decoder is used by the unfixed driver; retained to reproduce UAF.
-    for name in ("fastrpc_ipa_to_dma_addr", "fastrpc_sid_offset",
-                 "fastrpc_buf_free", "__fastrpc_buf_alloc", "fastrpc_buf_alloc"):
-        start = re.search(r"\b" + name + r"\(", source).start()
-        line = source.rfind("\n", 0, start) + 1
-        harness += block(source, source[line:start + len(name) + 1]) + "\n"
+    for signature in ("static inline u64 fastrpc_sid_offset(",
+                      "static void fastrpc_buf_free(",
+                      "static int __fastrpc_buf_alloc(",
+                      "static int fastrpc_buf_alloc("):
+        harness += block(source, signature) + "\n"
     harness += r'''
 int main(void)
 {
     unsigned int width;
-    for (width = 32; width <= 36; width += 4) {
+    for (width = 32; width <= 56; width += 24) {
         struct device dev = {.refs = 1};
         struct fastrpc_soc_data *soc = malloc(sizeof(*soc));
         struct fastrpc_channel_ctx *ctx = malloc(sizeof(*ctx));
@@ -93,6 +107,7 @@ int main(void)
         struct fastrpc_buf *buf = NULL;
         soc->sid_pos = width;
         ctx->soc_data = soc;
+        ctx->refs = 1;
         session->sid = 7;
         user->sctx = session;
         user->cctx = ctx;
@@ -102,12 +117,13 @@ int main(void)
         /* The exported buffer survives its creating FastRPC descriptor. */
         free(user);
         free(session);
-        free(ctx);
-        free(soc);
+        assert(ctx->refs == 2);
+        fastrpc_channel_ctx_put(ctx);
         fastrpc_buf_free(buf);
+        free(soc);
         assert(dev.refs == 1);
     }
-    assert(frees == 2);
+    assert(frees == 2 && shutdown_checks == 2);
     return 0;
 }
 '''
@@ -118,7 +134,7 @@ int main(void)
                         "-Wno-unused-function", "-fsanitize=address,undefined",
                         "-fno-omit-frame-pointer", str(cfile), "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
-    print("PASS: original 32/34-bit DMA handles survive owner teardown; device references balanced")
+    print("PASS: 32/56-bit SID positions preserve DMA handles after owner teardown; channel and device references balanced")
 
 
 if __name__ == "__main__":

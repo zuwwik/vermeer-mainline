@@ -1548,28 +1548,31 @@ static u32 fastrpc_read_poll_addr(struct fastrpc_invoke_ctx *ctx)
 
 static int poll_for_remote_response(struct fastrpc_invoke_ctx *ctx)
 {
+	struct fastrpc_channel_ctx *cctx = ctx->cctx;
+	unsigned long flags;
 	u32 val;
 	int ret;
 
-	/*
-	 * Poll until DSP writes FASTRPC_POLL_RESPONSE into *ctx->poll_addr
-	 * or until another path marks the work done.
-	 */
 	ret = read_poll_timeout_atomic(fastrpc_read_poll_addr, val,
 				       (val == FASTRPC_POLL_RESPONSE) || READ_ONCE(ctx->is_work_done), 1,
 				       FASTRPC_POLL_MAX_TIMEOUT_US, false, ctx);
+	if (ret)
+		return ret == -ETIMEDOUT ? -EIO : ret;
 
-	if (!ret && val == FASTRPC_POLL_RESPONSE) {
-		/*
-		 * DSP writes FASTRPC_POLL_RESPONSE to signal successful
-		 * completion via the poll path.
-		 */
-		WRITE_ONCE(ctx->is_work_done, true);
+	/*
+	 * The DSP can complete a polled call without an rpmsg callback.
+	 * Claim its send reference just as the callback would.
+	 */
+	spin_lock_irqsave(&cctx->lock, flags);
+	if (val == FASTRPC_POLL_RESPONSE && ctx->reply_pending &&
+	    !ctx->is_work_done) {
+		ctx->reply_pending = false;
 		ctx->retval = 0;
+		WRITE_ONCE(ctx->is_work_done, true);
+		queue_work(fastrpc_workqueue, &ctx->put_work);
 	}
-
-	if (ret == -ETIMEDOUT)
-		ret = -EIO;
+	ret = ctx->is_work_done ? 0 : -EAGAIN;
+	spin_unlock_irqrestore(&cctx->lock, flags);
 
 	return ret;
 }
@@ -2004,9 +2007,6 @@ static int fastrpc_device_release(struct inode *inode, struct file *file)
 	 */
 	spin_lock(&fl->lock);
 	list_for_each_entry_safe(ctx, n, &fl->interrupted, node) {
-		ctx->retval = -EPIPE;
-		WRITE_ONCE(ctx->is_work_done, true);
-		complete(&ctx->work);
 		spin_unlock(&fl->lock);
 		if (!release_err)
 			fastrpc_context_retire_reply(ctx);

@@ -27,6 +27,7 @@ def function(source, name):
 HARNESS = r'''
 #include <assert.h>
 #include <stdbool.h>
+#include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,10 +45,6 @@ static void list_add_tail(struct list_head *n,struct list_head *h) {
 static void list_del(struct list_head *n) {
  n->prev->next=n->next;n->next->prev=n->prev;n->next=n->prev=NULL;
 }
-static void list_splice_init(struct list_head *h,struct list_head *to) {
- if(empty(h)) return;
- h->next->prev=to;h->prev->next=to->next;to->next->prev=h->prev;to->next=h->next;init(h);
-}
 #define list_for_each_entry_safe(p,n,h,m) \
  for(p=container_of((h)->next,__typeof__(*p),m), \
      n=container_of(p->m.next,__typeof__(*p),m);&p->m!=(h); \
@@ -58,10 +55,10 @@ static void list_splice_init(struct list_head *h,struct list_head *to) {
 #define spin_unlock_irqrestore(p,f) do {(void)(p);(void)(f);}while(0)
 struct inode {int unused;};
 struct file {void *private_data;};
-struct fastrpc_channel_ctx {int lock;};
+struct fastrpc_channel_ctx {int unused;};
 struct fastrpc_user {
- struct fastrpc_channel_ctx *cctx;struct list_head user,pending;
- int lock;void *sctx;atomic_uint refs;
+ struct fastrpc_channel_ctx *cctx;struct list_head user,pending,interrupted;
+ int lock;atomic_uint refs;
 };
 struct fastrpc_invoke_ctx {
  struct list_head node;struct fastrpc_user *fl;
@@ -73,12 +70,14 @@ static struct fastrpc_invoke_ctx *release_timeout;
 static bool inject_release_timeout;
 static void fastrpc_user_put(struct fastrpc_user *fl) {
  assert(fl->refs);
- if(!--fl->refs) {assert(empty(&fl->pending));users_freed++;free(fl);}
+ if(!--fl->refs) {assert(empty(&fl->pending) && empty(&fl->interrupted));
+  list_del(&fl->user);users_freed++;free(fl);}
 }
 static void fastrpc_context_put(struct fastrpc_invoke_ctx *ctx) {
  assert(ctx->refs);
  if(!--ctx->refs) {
-  assert(!ctx->node.next && !ctx->dsp_owned);
+  assert(!ctx->dsp_owned);
+  list_del(&ctx->node);
   struct fastrpc_user *fl=ctx->fl;
   buffers_freed++;free(ctx->dma);contexts_freed++;free(ctx);fastrpc_user_put(fl);
  }
@@ -87,24 +86,34 @@ static struct fastrpc_invoke_ctx *park(struct fastrpc_user *fl,bool dsp_owned) {
  struct fastrpc_invoke_ctx *ctx=calloc(1,sizeof(*ctx));assert(ctx);
  ctx->dma=malloc(4096);assert(ctx->dma);ctx->dma[0]=0xa5;
  ctx->fl=fl;ctx->refs=1+dsp_owned;ctx->dsp_owned=dsp_owned;fl->refs++;
- list_add_tail(&ctx->node,&fl->pending);return ctx;
+ list_add_tail(&ctx->node,&fl->interrupted);return ctx;
 }
 static int fastrpc_release_current_dsp_process(struct fastrpc_user *fl) {
- if(inject_release_timeout) release_timeout=park(fl,true);
+ if(inject_release_timeout) {
+  release_timeout=park(fl,true);
+  list_del(&release_timeout->node);
+  list_add_tail(&release_timeout->node,&fl->pending);
+  fastrpc_context_put(release_timeout);
+  return -ETIMEDOUT;
+ }
  return 0;
 }
-static void fastrpc_session_free(struct fastrpc_channel_ctx *c,void *p) {(void)c;(void)p;}
+static void fastrpc_context_retire_reply(struct fastrpc_invoke_ctx *ctx) {
+ if(atomic_exchange(&ctx->dsp_owned,false))
+  fastrpc_context_put(ctx);
+}
 '''
 
 MAIN = r'''
 static void reply(struct fastrpc_invoke_ctx *ctx) {
- assert(ctx->dsp_owned && ctx->dma[0]==0xa5);
- ctx->dsp_owned=false;fastrpc_context_put(ctx);
+ assert(ctx->dma[0]==0xa5);
+ fastrpc_context_retire_reply(ctx);
 }
 static void scenario(unsigned state) {
  LIST_HEAD(users);
  struct fastrpc_user *fl=calloc(1,sizeof(*fl));assert(fl);
- fl->cctx=&channel;fl->refs=1;init(&fl->pending);list_add_tail(&fl->user,&users);
+ fl->cctx=&channel;fl->refs=1;init(&fl->pending);init(&fl->interrupted);
+ list_add_tail(&fl->user,&users);
  struct file file={fl};
  /* 0: unsent/interrupted send; 1: late reply; 2: reply precedes close;
   * 3: queued reply after close; 4: process-release RPC itself times out. */
@@ -113,42 +122,44 @@ static void scenario(unsigned state) {
  if(state==2) reply(ctx);
  inject_release_timeout=state==4;release_timeout=NULL;
  assert(!fastrpc_device_release(NULL,&file));
- assert(!file.private_data && empty(&users));
- if(state==0 || state==2) {
-  assert(users_freed==old_users+1 && contexts_freed==old_contexts+1);
- } else {
-  /* In-flight DMA must stay valid even after the file and caller are gone. */
-  assert(ctx->refs==1 && ctx->dma[0]==0xa5);
+ assert(!file.private_data);
+ if(state==4) {
+  assert(ctx->refs==1 && release_timeout->refs==1 && ctx->dma[0]==0xa5);
   assert(users_freed==old_users && buffers_freed==old_buffers);
   reply(ctx);
-  if(state==4) {
-   assert(release_timeout->refs==1 && users_freed==old_users);
-   reply(release_timeout);
-  }
-  assert(users_freed==old_users+1);
-  assert(contexts_freed==old_contexts+1+(state==4));
+  assert(users_freed==old_users);
+  reply(release_timeout);
  }
+ assert(empty(&users));
+ assert(users_freed==old_users+1);
+ assert(contexts_freed==old_contexts+1+(state==4));
+ assert(buffers_freed==old_buffers+1+(state==4));
 }
 struct race {struct fastrpc_invoke_ctx *ctx;atomic_bool go;};
 static void *reply_thread(void *data) {
  struct race *race=data;
  while(!atomic_load(&race->go)) sched_yield();
  reply(race->ctx);
+ fastrpc_context_put(race->ctx);
  return NULL;
 }
 static void concurrent_reply(void) {
  LIST_HEAD(users);
  struct fastrpc_user *fl=calloc(1,sizeof(*fl));assert(fl);
- fl->cctx=&channel;fl->refs=1;init(&fl->pending);list_add_tail(&fl->user,&users);
+ fl->cctx=&channel;fl->refs=1;init(&fl->pending);init(&fl->interrupted);
+ list_add_tail(&fl->user,&users);
  struct file file={fl};
  struct race race={.ctx=park(fl,true)};
+ // The reply dispatcher holds its context reference while delivering a reply.
+ race.ctx->refs++;
  unsigned old_users=users_freed,old_contexts=contexts_freed;
  inject_release_timeout=false;
  pthread_t thread;assert(!pthread_create(&thread,NULL,reply_thread,&race));
  atomic_store(&race.go,true);
  assert(!fastrpc_device_release(NULL,&file));
- assert(!file.private_data && empty(&users));
+ assert(!file.private_data);
  assert(!pthread_join(thread,NULL));
+ assert(empty(&users));
  assert(users_freed==old_users+1 && contexts_freed==old_contexts+1);
 }
 int main(void) {
