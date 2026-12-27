@@ -7,13 +7,19 @@ sensors, cameras, Goodix fingerprint resources and PM8550B haptics.
 ## Build
 
 ```sh
-export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
+export ARCH=arm64 LLVM=1
 export KBUILD_BUILD_USER=zuwwiks LOCALVERSION=
+make O=output rustavailable
 make O=output defconfig
 make O=output sm8550.config
 make O=output -j"$(nproc)" Image.gz dtbs modules
 make O=output INSTALL_MOD_PATH="$PWD/out-modules" modules_install
 ```
+
+The 7.4 tree uses the Rust Binder driver. Install LLVM, Rust, the matching
+Rust source component and bindgen before building. Use a bindgen version of
+at least 0.72.1 with libclang 22. The Btrfs driver is built in for direct
+boot of the Gentoo root filesystem.
 
 The board description is `arch/arm64/boot/dts/qcom/sm8550-xiaomi-vermeer.dts`.
 The configuration fragment is `arch/arm64/configs/sm8550.config`.
